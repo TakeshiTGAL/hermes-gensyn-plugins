@@ -70,8 +70,10 @@ advice.
 6. Treat a result whose `ok` is not true as a failure. Do not infer an empty
    success from malformed, mismatched, throttled, or rejected upstream data.
 7. An `invalid_argument` result includes `field`, `problem`, `expected`, and
-   `allowed_fields`. It does not repeat the rejected value. A string `"5"`
-   or `"true"` is `wrong_type`. Hermes turns an argument that is not an object
+   `allowed_fields`. It does not repeat the rejected value. The tool treats a
+   string `"5"` or `"true"` as `wrong_type`. Hermes core main from `b7da5e8d7`
+   (canary 2026-12-07) first turns `"5"` into `5` for an integer field and
+   `"true"` into `true` for a boolean field. Hermes turns an argument that is not an object
    into an empty object before the tool sees it. When that empty object omits
    a required field, the tool rejects the call as missing. A `config` result
    includes `missing`, `needed_for`, and `works_without_key`. `missing` lists

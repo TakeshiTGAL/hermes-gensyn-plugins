@@ -62,7 +62,9 @@ address when a position call does not provide `wallet`.
 Every result has `ok` and `tool`. Success also has `as_of` and the documented
 tool columns. Failure has `error_type`, a public `message`, and `retryable`.
 Unknown arguments are rejected before the bridge starts.
-A string such as `"5"` or `"true"` is the wrong type and is rejected.
+The tool rejects a string such as `"5"` or `"true"` as the wrong type. Hermes core
+main from `b7da5e8d7` (canary 2026-12-07, not yet in a stable release) first turns
+`"5"` into `5` for an integer field and `"true"` into `true` for a boolean field.
 Hermes turns an argument that is not an object into an empty object before
 the tool sees it. When that empty object omits a required field, the tool
 rejects the call as missing.

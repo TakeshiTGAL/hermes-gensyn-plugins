@@ -104,6 +104,18 @@ def test_both_hermes_hosts_dispatch_five_tools():
         ]
 
 
+def host_coerced(name, args):
+    """What this Hermes host hands the tool for *args*, or *args* when it has no coercion step."""
+    try:
+        from tools.arg_coercion import coerce_tool_args
+    except ImportError:
+        try:
+            from model_tools import coerce_tool_args
+        except ImportError:
+            return dict(args)
+    return coerce_tool_args(name, dict(args))
+
+
 def host_call():
     # model_tools._execute_tool passes task_id, session_id, and user_task into
     # registry.dispatch. v2026.9.21 then calls handler(args, **kwargs) unfiltered.
@@ -216,11 +228,19 @@ def host_call():
     if edge.get("problem") != "out_of_range" or "7" in ranged:
         raise SystemExit(ranged[:400])
     strings = (
-        ("delphi_list_markets", {"limit": "5"}, "limit"),
-        ("delphi_list_markets", {"verifiable": "true"}, "verifiable"),
+        ("delphi_list_markets", {"limit": "5"}, "limit", 5),
+        ("delphi_list_markets", {"verifiable": "true"}, "verifiable", True),
     )
-    for name, args, field in strings:
-        raw = model_tools.handle_function_call(name, args, task_id="t", session_id="s")
+    for name, args, field, converted in strings:
+        # Hermes core from b7da5e8d7 (2026-12-07) turns "5" and "true" into 5 and True for
+        # an anyOf property before the tool sees them. Older hosts pass the string through.
+        if host_coerced(name, args).get(field) == converted:
+            raw = model_tools.handle_function_call(name, args, task_id="t", session_id="s")
+            if json.loads(raw).get("ok") is not True:
+                raise SystemExit(raw[:400])
+            raw = module.HANDLERS[name](args)
+        else:
+            raw = model_tools.handle_function_call(name, args, task_id="t", session_id="s")
         body = json.loads(raw)
         if body.get("error_type") != "invalid_argument" or body.get("field") != field:
             raise SystemExit(raw[:400])
