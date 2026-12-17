@@ -2,27 +2,45 @@ name: retry runner queue
 
 # A hosted runner sometimes never picks a job up (macOS arm64 capacity).
 # GitHub then cancels the job and the tests run reports failure without
-# running a single test. This reruns such a run once, and only when every
-# unsuccessful job was cancelled before it started. A job that ran and
-# failed is left alone, so a real test failure still reports.
+# running a single test. This reruns such a run up to three times (attempts
+# 2–4), spaced apart, and only when every unsuccessful job was cancelled
+# before it started. A job that ran and failed is left alone, so a real test
+# failure still reports.
 on:
   workflow_run:
     workflows: [tests]
     types: [completed]
+
+concurrency:
+  group: retry-runner-queue-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
 
 permissions:
   actions: write
 
 jobs:
   rerun:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt >= 1
+      && github.event.workflow_run.run_attempt <= 3
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
+      - name: Wait before retry
+        env:
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          minutes=$(( RUN_ATTEMPT * 10 ))
+          echo "Waiting ${minutes} minutes before checking jobs (run_attempt=${RUN_ATTEMPT})"
+          sleep $(( minutes * 60 ))
+
       - name: Rerun jobs that never got a runner
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           bad=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]')
@@ -30,7 +48,23 @@ jobs:
           unstarted=$(jq '[.[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0)] | length' <<<"$bad")
           echo "unsuccessful jobs: $total, cancelled before any step: $unstarted"
           if [ "$total" -gt 0 ] && [ "$total" -eq "$unstarted" ]; then
-            gh run rerun "$RUN_ID" --failed -R "$REPO"
+            current_attempt=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+            if [ "$current_attempt" != "$RUN_ATTEMPT" ]; then
+              echo "Run attempt changed (event=$RUN_ATTEMPT, current=$current_attempt); skipping rerun."
+            else
+              gh run rerun "$RUN_ID" --failed -R "$REPO"
+            fi
           else
             echo "Not a runner-queue cancellation; leaving the failure as is."
           fi
+
+  give-up:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt == 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: No further reruns
+        run: |
+          echo "Tests run failed on attempt 4; runner-queue retries exhausted. No rerun."
